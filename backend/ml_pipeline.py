@@ -115,7 +115,9 @@ def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True) -> 
         "CashbackAmount", "TotalComplaints"
     ]
 
-    cat_cols = ["PreferredLoginDevice", "PreferredPaymentMode"]
+    # Model egitiminde kategorik degiskenler:
+    # PreferredLoginDevice gurultu ve aksiyonsuz telemetri oldugundan model egitimine dahil edilmez
+    cat_cols = ["PreferredPaymentMode"]
     data = df.copy()
 
     for col in cat_cols:
@@ -175,6 +177,7 @@ def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True) -> 
     shap_values = explainer.shap_values(X)
 
     # Feature weights to prioritize actionable business drivers over secondary telemetry
+    # Mudahale edilemeyen ikincil telemetriler (0.0 katsayisi) risk aciklama havuzundan tamamen filtrelenir
     actionable_weights = {
         "TotalComplaints": 1.25,
         "Complain": 1.20,
@@ -184,12 +187,12 @@ def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True) -> 
         "WarehouseToHome": 1.10,
         "CityTier": 1.05,
         "OrderCount": 1.05,
-        "NumberOfDeviceRegistered": 0.35,
-        "NumberOfAddress": 0.35,
-        "HourSpendOnApp": 0.60,
-        "OrderAmountHikeFromlastYear": 0.60,
-        "PreferredLoginDevice": 0.50,
-        "PreferredPaymentMode": 0.70
+        "OrderAmountHikeFromlastYear": 0.80,
+        "NumberOfDeviceRegistered": 0.0,
+        "NumberOfAddress": 0.0,
+        "HourSpendOnApp": 0.0,
+        "PreferredLoginDevice": 0.0,
+        "PreferredPaymentMode": 0.0
     }
 
     shap_top3 = []
@@ -201,18 +204,19 @@ def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True) -> 
         positive_risks = []
         for k in range(len(feature_names)):
             impact = row_vals[k]
-            w = actionable_weights.get(feature_names[k], 1.0)
-            if impact > 0: # Riski dogrudan tetikleyen faktor
+            w = actionable_weights.get(feature_names[k], 0.0)
+            if impact > 0 and w > 0: # Yalnizca riski tetikleyen ve mudahale edilebilir aksiyonel faktorler
                 positive_risks.append((impact * w, k))
 
         # Riski en cok artiran ilk 3 faktoru sirala
         positive_risks.sort(key=lambda x: x[0], reverse=True)
         top_indices = [c[1] for c in positive_risks[:3]]
 
-        # Cok sadik musterilerde 3'ten az pozitif risk varsa, en yuksek etkiye sahip digerlerini ekle
+        # 3'ten az pozitif risk varsa, en yuksek etkiye sahip diger aksiyonel faktorleri ekle (telemetriler haric)
         if len(top_indices) < 3:
-            remaining = [(abs(row_vals[k]) * actionable_weights.get(feature_names[k], 1.0), k) 
-                         for k in range(len(feature_names)) if k not in top_indices]
+            remaining = [(abs(row_vals[k]) * actionable_weights.get(feature_names[k], 0.0), k) 
+                         for k in range(len(feature_names)) 
+                         if k not in top_indices and actionable_weights.get(feature_names[k], 0.0) > 0]
             remaining.sort(key=lambda x: x[0], reverse=True)
             for _, rem_k in remaining:
                 top_indices.append(rem_k)
