@@ -177,17 +177,16 @@ def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True) -> 
     shap_values = explainer.shap_values(X)
 
     # Feature weights to prioritize actionable business drivers over secondary telemetry
-    # Mudahale edilemeyen ikincil telemetriler (0.0 katsayisi) risk aciklama havuzundan tamamen filtrelenir
     actionable_weights = {
         "TotalComplaints": 1.25,
         "Complain": 1.20,
         "DaySinceLastOrder": 1.15,
         "Tenure": 1.15,
-        "CashbackAmount": 1.10,
+        "OrderAmountHikeFromlastYear": 1.10,
         "WarehouseToHome": 1.10,
         "CityTier": 1.05,
         "OrderCount": 1.05,
-        "OrderAmountHikeFromlastYear": 0.80,
+        "CashbackAmount": 0.00,
         "NumberOfDeviceRegistered": 0.0,
         "NumberOfAddress": 0.0,
         "HourSpendOnApp": 0.0,
