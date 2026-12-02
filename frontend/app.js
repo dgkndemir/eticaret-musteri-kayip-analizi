@@ -2509,7 +2509,7 @@ function initAiChat() {
       <div class="ai-chat-bubble">
         <div class="ai-chat-typing">
           <span class="status-spinner-inline" style="display:inline-block; width:14px; height:14px; border:2px solid #C7D2FE; border-top-color:#4F46E5; border-radius:50%; animation:spin 0.8s linear infinite;"></span>
-          <span>Veri ambarı sorgulanıyor ve yanıt hazırlanıyor...</span>
+          <span>Veriler analiz ediliyor...</span>
         </div>
       </div>
     `;
