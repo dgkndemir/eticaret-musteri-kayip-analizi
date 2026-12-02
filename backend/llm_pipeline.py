@@ -63,7 +63,7 @@ def get_available_models(api_key: str = None) -> list:
     models_list.append({"id": "local", "name": "🖥️ Yerel Semantik LLM"})
     return models_list
 
-def call_gemini_api(prompt: str, api_key: str = None, requested_model: str = None) -> tuple:
+def call_gemini_api(prompt: str, api_key: str = None, requested_model: str = None, max_output_tokens: int = 800) -> tuple:
     if requested_model == "local":
         return None, "local"
 
@@ -121,7 +121,7 @@ def call_gemini_api(prompt: str, api_key: str = None, requested_model: str = Non
         }],
         "generationConfig": {
             "temperature": 0.3,
-            "maxOutputTokens": 800
+            "maxOutputTokens": max_output_tokens
         }
     }
 

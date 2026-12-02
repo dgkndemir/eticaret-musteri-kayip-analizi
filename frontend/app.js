@@ -477,6 +477,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   initSyncModalTabs();
   initSyncActions();
   initPowerBiControls();
+  initAiChat();
 
   const alertBanner = document.getElementById("server-alert-banner");
   const alertMessage = document.getElementById("server-alert-message");
@@ -2284,4 +2285,309 @@ function downloadCsv(content, filename) {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/* ==========================================
+   MODULE 4: AI DATA ASSISTANT (FLOATING CHAT)
+   ========================================== */
+function formatChatMarkdown(text) {
+  const escaped = escapeHtml(text || "");
+  const lines = escaped.split(/\r?\n/);
+  const htmlParts = [];
+  let inList = false;
+
+  const formatInline = (line) =>
+    line
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    const bulletMatch = trimmed.match(/^(?:-|\*|•)\s+(.*)$/);
+    if (bulletMatch) {
+      if (!inList) {
+        htmlParts.push("<ul>");
+        inList = true;
+      }
+      htmlParts.push(`<li>${formatInline(bulletMatch[1])}</li>`);
+    } else {
+      if (inList) {
+        htmlParts.push("</ul>");
+        inList = false;
+      }
+      if (trimmed === "") {
+        htmlParts.push('<div style="height:0.35rem;"></div>');
+      } else {
+        htmlParts.push(`<div>${formatInline(rawLine)}</div>`);
+      }
+    }
+  }
+  if (inList) htmlParts.push("</ul>");
+  return htmlParts.join("");
+}
+
+function switchDashboardTab(tabId) {
+  const targetBtn = document.querySelector(`.nav-tab-btn[data-tab="${tabId}"]`);
+  if (targetBtn) {
+    targetBtn.click();
+  } else {
+    document.querySelectorAll(".nav-tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-content").forEach(tc => { tc.style.display = "none"; });
+    const pane = document.getElementById(tabId);
+    if (pane) pane.style.display = "block";
+  }
+}
+
+function executeChatAction(action) {
+  if (!action || !action.type) return;
+  const p = action.params || {};
+
+  if (action.type === "filter_crm") {
+    switchDashboardTab("tab-crm");
+    if (filterCity && p.city !== undefined) filterCity.value = String(p.city);
+    if (filterTenure && p.tenure !== undefined) filterTenure.value = String(p.tenure);
+    if (filterOrders && p.orders !== undefined) filterOrders.value = String(p.orders);
+    if (filterRisk && p.min_risk !== undefined) {
+      const val = Math.max(0, Math.min(100, Number(p.min_risk) || 0));
+      filterRisk.value = String(val);
+      if (labelRiskVal) labelRiskVal.textContent = `≥ %${val}`;
+    }
+    pageState.crm.page = 1;
+    renderCrmTable();
+    document.getElementById("tab-crm")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  } else if (action.type === "filter_logistics") {
+    switchDashboardTab("tab-logistics");
+    if (filterLogDistance && p.distance !== undefined) filterLogDistance.value = String(p.distance);
+    if (filterLogCity && p.city !== undefined) filterLogCity.value = String(p.city);
+    if (filterLogComplaintOnly && p.complaint_only !== undefined) {
+      filterLogComplaintOnly.checked = Boolean(p.complaint_only);
+    }
+    pageState.logistics.page = 1;
+    renderLogisticsCustomerTable();
+    document.getElementById("logistics-table-container")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  } else if (action.type === "filter_category") {
+    switchDashboardTab("tab-category");
+    if (filterDept && p.dept !== undefined) filterDept.value = String(p.dept);
+    if (searchProduct && p.search !== undefined) searchProduct.value = String(p.search);
+    pageState.category.page = 1;
+    renderCategoryCharts();
+    renderCategoryTable();
+    document.getElementById("tab-category")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  } else if (action.type === "open_customer_complaints" && p.customer_id !== undefined) {
+    openCustomerComplaints(Number(p.customer_id));
+  } else if (action.type === "open_customer_llm" && p.customer_id !== undefined) {
+    openCustomerLlmStrategy(Number(p.customer_id));
+  } else if (action.type === "open_product_reviews" && p.product_id !== undefined) {
+    openProductReviews(String(p.product_id));
+  }
+}
+
+function initAiChat() {
+  const fab = document.getElementById("btn-toggle-ai-chat");
+  const widget = document.getElementById("ai-chat-widget");
+  const btnClose = document.getElementById("btn-close-ai-chat");
+  const btnExpand = document.getElementById("btn-expand-ai-chat");
+  const btnClear = document.getElementById("btn-clear-ai-chat");
+  const btnSend = document.getElementById("btn-send-ai-chat");
+  const input = document.getElementById("ai-chat-input");
+  const messagesEl = document.getElementById("ai-chat-messages");
+  const modelBadge = document.getElementById("ai-chat-model-badge");
+  const suggestionsEl = document.getElementById("ai-chat-suggestions");
+  const modelSelect = document.getElementById("select-llm-model");
+
+  if (!fab || !widget || !messagesEl || !input || !btnSend) return;
+
+  let chatHistory = [];
+  let isSending = false;
+
+  function syncModelSubtitle() {
+    if (!modelBadge) return;
+    const selectedText = modelSelect?.options?.[modelSelect.selectedIndex]?.text || "⚡ Otomatik (Gemini)";
+    modelBadge.textContent = `Aktif Motor: ${selectedText}`;
+  }
+
+  if (modelSelect) {
+    modelSelect.addEventListener("change", syncModelSubtitle);
+  }
+  syncModelSubtitle();
+
+  function scrollToBottom() {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function appendMessage(role, content, options = {}) {
+    const wrapper = document.createElement("div");
+    wrapper.className = `ai-chat-msg ${role}`;
+
+    const bubble = document.createElement("div");
+    bubble.className = "ai-chat-bubble";
+    if (role === "user") {
+      bubble.textContent = content;
+    } else {
+      bubble.innerHTML = formatChatMarkdown(content);
+    }
+    wrapper.appendChild(bubble);
+
+    if (role === "assistant" && Array.isArray(options.actions) && options.actions.length > 0) {
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "ai-chat-actions";
+      options.actions.forEach((act) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ai-chat-action-btn";
+        btn.textContent = act.label || "Göster";
+        btn.addEventListener("click", () => executeChatAction(act));
+        actionsRow.appendChild(btn);
+      });
+      wrapper.appendChild(actionsRow);
+    }
+
+    if (options.modelUsed) {
+      const meta = document.createElement("div");
+      meta.className = "ai-chat-meta";
+      meta.textContent = `Model: ${options.modelUsed}`;
+      wrapper.appendChild(meta);
+    }
+
+    messagesEl.appendChild(wrapper);
+    scrollToBottom();
+    return wrapper;
+  }
+
+  function renderWelcomeMessage() {
+    messagesEl.innerHTML = "";
+    appendMessage(
+      "assistant",
+      "Merhaba! Sistemde yüklü **müşteri risk skorları (SHAP)**, **şikayet kayıtları**, **lojistik KPI'ları** ve **ürün yorumları** üzerinden sorularınızı gerçek sayılarla yanıtlayabilirim.\n\nÖrnek: `#50001 neden ayrılacak?`, `Tier 3'te %70 üzeri kaç müşteri var?` veya `Elbise kategorisindeki en kötü 5 ürün`."
+    );
+  }
+
+  renderWelcomeMessage();
+
+  function openChat() {
+    syncModelSubtitle();
+    widget.classList.add("open");
+    widget.setAttribute("aria-hidden", "false");
+    fab.classList.add("hidden");
+    setTimeout(() => input.focus(), 60);
+  }
+
+  function closeChat() {
+    widget.classList.remove("open");
+    widget.setAttribute("aria-hidden", "true");
+    fab.classList.remove("hidden");
+  }
+
+  fab.addEventListener("click", openChat);
+  if (btnClose) btnClose.addEventListener("click", closeChat);
+  if (btnExpand) {
+    btnExpand.addEventListener("click", () => {
+      widget.classList.toggle("expanded");
+    });
+  }
+  if (btnClear) {
+    btnClear.addEventListener("click", () => {
+      chatHistory = [];
+      renderWelcomeMessage();
+    });
+  }
+
+  async function sendMessage(rawText) {
+    const text = String(rawText ?? input.value).trim();
+    if (!text || isSending) return;
+
+    isSending = true;
+    btnSend.disabled = true;
+    input.value = "";
+    input.style.height = "auto";
+
+    appendMessage("user", text);
+
+    const typingNode = document.createElement("div");
+    typingNode.className = "ai-chat-msg assistant";
+    typingNode.innerHTML = `
+      <div class="ai-chat-bubble">
+        <div class="ai-chat-typing">
+          <span class="status-spinner-inline" style="display:inline-block; width:14px; height:14px; border:2px solid #C7D2FE; border-top-color:#4F46E5; border-radius:50%; animation:spin 0.8s linear infinite;"></span>
+          <span>Veri ambarı sorgulanıyor ve yanıt hazırlanıyor...</span>
+        </div>
+      </div>
+    `;
+    messagesEl.appendChild(typingNode);
+    scrollToBottom();
+
+    try {
+      const selectedModel = modelSelect?.value || "auto";
+      const apiKey = localStorage.getItem("gemini_api_key") || "";
+      const headers = { "Content-Type": "application/json" };
+      if (apiKey) headers["X-API-Key"] = apiKey;
+
+      const res = await fetch(`${API_URL}/api/llm/chat`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          message: text,
+          history: chatHistory.slice(-6),
+          model: selectedModel
+        })
+      });
+
+      if (res.status === 404) {
+        throw new Error("AI Chat uç noktası (/api/llm/chat) bağlı sunucuda henüz aktif değil. Sunucuyu güncelleyin veya Localhost'a geçin.");
+      }
+      if (!res.ok) {
+        let detail = `Sunucu hatası (${res.status})`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.detail) detail = errJson.detail;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+
+      const data = await res.json();
+      typingNode.remove();
+
+      const replyText = data.reply || "Yanıt üretilemedi.";
+      appendMessage("assistant", replyText, {
+        actions: data.actions || [],
+        modelUsed: data.model_used
+      });
+
+      chatHistory.push({ role: "user", content: text });
+      chatHistory.push({ role: "assistant", content: replyText });
+      if (chatHistory.length > 12) chatHistory = chatHistory.slice(-12);
+    } catch (err) {
+      typingNode.remove();
+      appendMessage("assistant", `⚠️ **Bağlantı Hatası:** ${err.message}`);
+    } finally {
+      isSending = false;
+      btnSend.disabled = false;
+      input.focus();
+    }
+  }
+
+  btnSend.addEventListener("click", () => sendMessage());
+
+  input.addEventListener("input", () => {
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 96) + "px";
+  });
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    } else if (e.key === "Escape") {
+      closeChat();
+    }
+  });
+
+  if (suggestionsEl) {
+    suggestionsEl.querySelectorAll(".ai-chat-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const prompt = chip.getAttribute("data-prompt");
+        if (prompt) sendMessage(prompt);
+      });
+    });
+  }
 }

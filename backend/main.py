@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from ml_pipeline import process_data, train_model, get_crm_action
 from nlp_pipeline import classify_complaint_row, analyze_reviews, CLOTHING_CATEGORY_MAP
 from llm_pipeline import analyze_product_reviews_llm, generate_customer_strategy_llm, get_available_models
+from chat_pipeline import answer_data_chat
 
 app = FastAPI(title="E-Commerce Decision Support API")
 
@@ -438,6 +439,62 @@ def generate_customer_strategy_with_llm(customer_id: int, model: str = None, api
         "customer_id": customer_id,
         **result
     }
+
+
+class ChatHistoryItem(BaseModel):
+    role: str
+    content: str
+
+
+class ChatRequest(BaseModel):
+    message: str
+    history: list[ChatHistoryItem] = []
+    model: str | None = None
+
+
+@app.post("/api/llm/chat")
+def chat_with_data(payload: ChatRequest, x_api_key: str = Header(None)):
+    global CACHED_ANALYSIS, RAW_COMPLAINTS_DF, RAW_REVIEWS_DF
+    msg = (payload.message or "").strip()
+    if not msg:
+        raise HTTPException(status_code=400, detail="Mesaj boş olamaz.")
+    msg = msg[:1000]
+
+    if CACHED_ANALYSIS is None:
+        load_default_data()
+
+    if CACHED_ANALYSIS is None:
+        return {
+            "reply": "Henüz yüklü analiz verisi bulunmuyor. Lütfen üst menüdeki **Veri Entegrasyonu & Senkronizasyon** penceresinden CSV dosyalarınızı yükleyin.",
+            "actions": [],
+            "model_used": "Sistem Bildirimi",
+        }
+
+    safe_history = [
+        {"role": h.role if h.role in ("user", "assistant") else "user", "content": (h.content or "")[:500]}
+        for h in (payload.history or [])[-6:]
+    ]
+
+    try:
+        return answer_data_chat(
+            message=msg,
+            analysis=CACHED_ANALYSIS,
+            complaints_df=RAW_COMPLAINTS_DF,
+            reviews_df=RAW_REVIEWS_DF,
+            history=safe_history,
+            api_key=x_api_key,
+            requested_model=payload.model,
+        )
+    except Exception as e:
+        print("[CHAT] Beklenmeyen hata, yerel moda dönülüyor:", e)
+        return answer_data_chat(
+            message=msg,
+            analysis=CACHED_ANALYSIS,
+            complaints_df=RAW_COMPLAINTS_DF,
+            reviews_df=RAW_REVIEWS_DF,
+            history=safe_history,
+            requested_model="local",
+        )
 
 # Dosya yükleme güvenlik limitleri (Varsayılan dosya başına 100 MB)
 MAX_FILE_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "100"))

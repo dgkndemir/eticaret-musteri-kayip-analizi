@@ -789,6 +789,48 @@
 
   </main>
 
+  <!-- Floating AI Data Assistant Trigger Button -->
+  <button id="btn-toggle-ai-chat" class="ai-chat-fab" type="button" aria-label="AI Veri Asistanını Aç" title="Sistemdeki verilerle sohbet edin">
+    <span class="ai-chat-fab-icon">✨</span>
+    <span class="ai-chat-fab-label">AI Veri Asistanı</span>
+  </button>
+
+  <!-- Floating AI Data Assistant Drawer -->
+  <section id="ai-chat-widget" class="ai-chat-widget" aria-label="AI Veri Asistanı" aria-hidden="true">
+    <div class="ai-chat-header">
+      <div class="ai-chat-header-info">
+        <div class="ai-chat-avatar">✨</div>
+        <div>
+          <div class="ai-chat-title">AI Veri Asistanı</div>
+          <div id="ai-chat-model-badge" class="ai-chat-subtitle">Canlı Veri Ambarı Bağlı</div>
+        </div>
+      </div>
+      <div class="ai-chat-header-actions">
+        <button id="btn-expand-ai-chat" class="ai-chat-icon-btn" type="button" title="Genişlet / Daralt" aria-label="Genişlet">⤢</button>
+        <button id="btn-clear-ai-chat" class="ai-chat-icon-btn" type="button" title="Sohbeti Temizle" aria-label="Temizle">🗑️</button>
+        <button id="btn-close-ai-chat" class="ai-chat-icon-btn" type="button" title="Kapat" aria-label="Kapat">&times;</button>
+      </div>
+    </div>
+
+    <div class="ai-chat-suggestions" id="ai-chat-suggestions">
+      <button type="button" class="ai-chat-chip" data-prompt="Platform genelinde risk özeti nedir?">📊 Genel risk özeti</button>
+      <button type="button" class="ai-chat-chip" data-prompt="Tier 3'te %70 üzeri kaç müşteri var?">🎯 Tier 3 %70+ risk</button>
+      <button type="button" class="ai-chat-chip" data-prompt="En çok kusur bildirilen 5 ürün hangisi?">👗 En kusurlu 5 ürün</button>
+      <button type="button" class="ai-chat-chip" data-prompt="Kargo şikayetleri kayıp oranını nasıl etkiliyor?">🚚 Kargo etkisi</button>
+    </div>
+
+    <div id="ai-chat-messages" class="ai-chat-messages" role="log" aria-live="polite">
+      <!-- Populated dynamically by app.js -->
+    </div>
+
+    <div class="ai-chat-input-bar">
+      <textarea id="ai-chat-input" class="ai-chat-input" rows="1" maxlength="1000" placeholder="Soru sorun (örn: #50001 analizi, Elbise kusurları, Tier 3)..."></textarea>
+      <button id="btn-send-ai-chat" class="ai-chat-send-btn" type="button" title="Gönder" aria-label="Gönder">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      </button>
+    </div>
+  </section>
+
   <script src="app.js"></script>
 </body>
 </html>
