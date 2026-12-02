@@ -285,7 +285,7 @@ Lütfen bu müşteriyi platformda tutmak için aşağıdaki JSON şemasına harf
         diag = "Müşteri uzun süredir sipariş vermeyerek inaktif duruma geçmiş ve sepet terk eğilimi göstermektedir."
         strat = "Geri Kazanım (Win-Back) Kampanyası & Sepette %20 İndirim"
         channel = "SMS & E-posta"
-        msg = f"Sizi çok özledik (#{customer_id})! Favori ürünlerinizde geçerli %20 geri dönüş indirimi tanımladık. İndirim kodu: OZLEDIK20. Fırsatları kaçırmayın!"
+        msg = f"Sizi çok özledik (#{customer_id})! Favori ürünlerinizde geçerli %20 geri dönüş indiriminiz hesabınıza tanımlanmıştır. Fırsatları kaçırmayın!"
 
     model_label = "Yerel Semantik LLM (Karar Destek Motoru)"
     if requested_model and requested_model not in ("auto", "local") and key:

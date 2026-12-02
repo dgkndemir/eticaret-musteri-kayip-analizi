@@ -107,7 +107,7 @@ def process_data(customers_df: pd.DataFrame, complaints_df: pd.DataFrame = None,
 
     return df
 
-def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True) -> dict:
+def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True, existing_encoders: dict = None) -> dict:
     feature_cols = [
         "Tenure", "CityTier", "WarehouseToHome", "HourSpendOnApp",
         "NumberOfDeviceRegistered", "NumberOfAddress", "Complain",
@@ -119,11 +119,20 @@ def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True) -> 
     # PreferredLoginDevice gurultu ve aksiyonsuz telemetri oldugundan model egitimine dahil edilmez
     cat_cols = ["PreferredPaymentMode"]
     data = df.copy()
+    encoders = {}
 
     for col in cat_cols:
         if col in data.columns:
-            le = LabelEncoder()
-            data[col] = le.fit_transform(data[col].astype(str))
+            col_vals = data[col].astype(str)
+            if existing_model is not None and not retrain and existing_encoders and col in existing_encoders:
+                le = existing_encoders[col]
+                class_map = {cls: idx for idx, cls in enumerate(le.classes_)}
+                data[col] = col_vals.map(class_map).fillna(0).astype(int)
+                encoders[col] = le
+            else:
+                le = LabelEncoder()
+                data[col] = le.fit_transform(col_vals)
+                encoders[col] = le
             feature_cols.append(col)
 
     X = data[feature_cols]
@@ -333,6 +342,7 @@ def train_model(df: pd.DataFrame, existing_model=None, retrain: bool = True) -> 
 
     return {
         "model": model,
+        "encoders": encoders,
         "metrics": {
             "roc_auc": round(roc_auc, 3),
             "f1_score": round(f1, 3)

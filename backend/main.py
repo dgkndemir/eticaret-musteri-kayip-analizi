@@ -32,6 +32,7 @@ async def add_security_headers(request, call_next):
 
 CACHED_ANALYSIS = None
 CACHED_MODEL = None
+CACHED_ENCODERS = None
 RAW_COMPLAINTS_DF = None
 RAW_REVIEWS_DF = None
 
@@ -48,15 +49,21 @@ SYNC_CONFIG = {
 LAST_EXECUTED_DATE = None
 
 def run_full_pipeline(customers_df: pd.DataFrame, complaints_df: pd.DataFrame, reviews_df: pd.DataFrame, retrain: bool = True) -> dict:
-    global CACHED_MODEL, RAW_COMPLAINTS_DF, RAW_REVIEWS_DF
+    global CACHED_MODEL, CACHED_ENCODERS, RAW_COMPLAINTS_DF, RAW_REVIEWS_DF
     start_time = time.time()
 
     RAW_COMPLAINTS_DF = complaints_df.copy() if complaints_df is not None else None
     RAW_REVIEWS_DF = reviews_df.copy() if reviews_df is not None else None
 
     clean_df = process_data(customers_df, complaints_df, reviews_df)
-    ml_results = train_model(clean_df, existing_model=CACHED_MODEL, retrain=retrain)
+    ml_results = train_model(
+        clean_df,
+        existing_model=CACHED_MODEL,
+        retrain=retrain,
+        existing_encoders=CACHED_ENCODERS,
+    )
     CACHED_MODEL = ml_results["model"]
+    CACHED_ENCODERS = ml_results.get("encoders")
 
     comp_category_counts = {}
     delivery_intents = {}
@@ -177,8 +184,12 @@ def run_full_pipeline(customers_df: pd.DataFrame, complaints_df: pd.DataFrame, r
 
     with_del_churn = round(float(clean_df[clean_df["DeliveryComplaints"] > 0]["Churn"].mean() * 100), 2) if (clean_df["DeliveryComplaints"] > 0).sum() > 0 else 0.0
     without_del_churn = round(float(clean_df[clean_df["DeliveryComplaints"] == 0]["Churn"].mean() * 100), 2) if (clean_df["DeliveryComplaints"] == 0).sum() > 0 else 0.0
-    critical_dist_count = int((clean_df["WarehouseToHome"] > 20).sum()) if "WarehouseToHome" in clean_df else 0
+    critical_dist_mask = (clean_df["WarehouseToHome"] > 20) if "WarehouseToHome" in clean_df else pd.Series(False, index=clean_df.index)
+    critical_dist_count = int(critical_dist_mask.sum())
+    critical_dist_churn = round(float(clean_df[critical_dist_mask]["Churn"].mean() * 100), 1) if critical_dist_count > 0 else 0.0
     avg_wh_dist = round(float(clean_df["WarehouseToHome"].mean()), 1) if "WarehouseToHome" in clean_df else 0.0
+    delivery_complaint_share_pct = round((delivery_complaints / total_complaints) * 100, 1) if total_complaints > 0 else 0.0
+    delivery_churn_lift_pct = round(((with_del_churn - without_del_churn) / without_del_churn) * 100, 1) if without_del_churn > 0 else 0.0
 
     # Category metrics
     total_reviews = len(reviews_df) if reviews_df is not None else 0
@@ -204,6 +215,7 @@ def run_full_pipeline(customers_df: pd.DataFrame, complaints_df: pd.DataFrame, r
             "churn_probability": prob,
             "CityTier": tier_val,
             "CityTierLabel": city_tier_labels.get(str(tier_val), f"Tier {tier_val}"),
+            "WarehouseToHome": dist_val,
             "DaySinceLastOrder": days_order,
             "OrderCount": ord_c,
             "Tenure": ten,
@@ -243,12 +255,15 @@ def run_full_pipeline(customers_df: pd.DataFrame, complaints_df: pd.DataFrame, r
             "customers": logistics_customers,
             "kpis": {
                 "delivery_complaints": delivery_complaints,
+                "delivery_complaint_share_pct": delivery_complaint_share_pct,
                 "delivery_customers_count": int((clean_df["DeliveryComplaints"] > 0).sum()),
                 "churn_rate_with_delivery": with_del_churn,
                 "churn_rate_without_delivery": without_del_churn,
+                "delivery_churn_lift_pct": delivery_churn_lift_pct,
                 "avg_distance": avg_wh_dist,
                 "critical_distance_customers": critical_dist_count,
-                "tier3_churn": city_tier_churn.get("Tier 3: Taşra / Kırsal İlçe", 21.37)
+                "critical_distance_churn_pct": critical_dist_churn,
+                "tier3_churn": city_tier_churn.get("Tier 3: Taşra / Kırsal İlçe", 0.0)
             }
         },
         "category": nlp_results
@@ -501,7 +516,7 @@ async def execute_sync_pipeline(is_automated: bool = False, retrain: bool = Fals
             c_df = pd.read_csv(os.path.join(target_dir, "Musteriler.csv"))
             comp_df = pd.read_csv(os.path.join(target_dir, "Sikayetler.csv"))
             r_df = pd.read_csv(os.path.join(target_dir, "Yorumlar.csv"))
-            CACHED_ANALYSIS = run_full_pipeline(c_df, comp_df, r_df, retrain=retrain)
+            CACHED_ANALYSIS = await asyncio.to_thread(run_full_pipeline, c_df, comp_df, r_df, retrain=retrain)
             count = len(CACHED_ANALYSIS["crm"]["customers"]) if (CACHED_ANALYSIS and "crm" in CACHED_ANALYSIS) else 5630
         else:
             count = 5630
@@ -579,7 +594,7 @@ async def trigger_sync_now():
 
 def sanitize_csv_cell(val):
     """Excel / Power BI Formula Injection (CWE-1236) korumasi."""
-    if isinstance(val, str) and val.startswith(("=", "+", "-", "@", "\t", "\r")):
+    if isinstance(val, str) and val != "-" and val.startswith(("=", "+", "-", "@", "\t", "\r")):
         return "'" + val
     return val
 
@@ -598,7 +613,7 @@ def export_powerbi_data():
 
     for c in customers:
         cid = int(c.get("CustomerID", 0))
-        prob = round(float(c.get("ChurnProbability", 0.0)), 4)
+        prob = round(float(c.get("churn_probability", c.get("ChurnProbability", 0.0))), 4)
         prob_pct = round(prob * 100, 1)
 
         if prob >= 0.70:
@@ -608,7 +623,7 @@ def export_powerbi_data():
         else:
             risk_seg = "Düşük Risk (<%40)"
 
-        shap_list = c.get("ShapFactors", [])
+        shap_list = c.get("shap_top3") or c.get("ShapFactors") or []
         s1 = shap_list[0].get("factor_title", "-") if len(shap_list) > 0 else "-"
         s2 = shap_list[1].get("factor_title", "-") if len(shap_list) > 1 else "-"
         s3 = shap_list[2].get("factor_title", "-") if len(shap_list) > 2 else "-"
@@ -617,7 +632,7 @@ def export_powerbi_data():
         dist = round(float(c.get("WarehouseToHome", 0.0)), 1)
         tot_c = int(c.get("TotalComplaints", 0))
 
-        crm_act = c.get("CrmAction", "Dönemsel Kampanya Bildirimi & Çapraz Satış Önerisi")
+        crm_act = c.get("crm_action") or c.get("CrmAction") or "Dönemsel Kampanya Bildirimi & Çapraz Satış Önerisi"
 
         if dist >= 20 and tot_c > 0:
             log_act = "Öncelikli SLA & Bölgesel Mikro-Depo İntikali"

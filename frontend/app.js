@@ -9,6 +9,15 @@ function escapeHtml(str) {
     .replace(/'/g, "&#039;");
 }
 
+// RFC 4180 CSV escaping + Excel/Power BI Formula Injection (CWE-1236) protection
+function escapeCsvCell(val) {
+  let s = String(val ?? "");
+  if (s !== "-" && /^[=+\-@\t\r]/.test(s)) {
+    s = "'" + s;
+  }
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 function formatCrmAction(c) {
   const prob = c.churn_probability || 0;
   const tc = c.TotalComplaints || 0;
@@ -81,7 +90,7 @@ async function checkApiHealth() {
   try {
     const ctrl = new AbortController();
     const timeout = setTimeout(() => ctrl.abort(), 6000);
-    const res = await fetch(`${API_URL}/api/llm/models`, { signal: ctrl.signal });
+    const res = await fetch(`${API_URL}/api/health`, { signal: ctrl.signal });
     clearTimeout(timeout);
 
     const modalBadge = document.getElementById("modal-server-badge");
@@ -167,22 +176,6 @@ function copyToClipboard(textOrId, btnElement, successText = 'Kopyalandı!') {
   } else {
     doFallback();
   }
-}
-
-function fallbackCopy(text, btnElement, successText) {
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.style.position = 'fixed';
-  ta.style.opacity = '0';
-  document.body.appendChild(ta);
-  ta.select();
-  try {
-    document.execCommand('copy');
-    showCopyFeedback(btnElement, successText);
-  } catch (err) {
-    console.error('Copy failed', err);
-  }
-  document.body.removeChild(ta);
 }
 
 function showCopyFeedback(btnElement, successText) {
@@ -630,6 +623,11 @@ function initApiKeyControls() {
   if (btnCloseApiKey) {
     btnCloseApiKey.addEventListener("click", () => {
       if (modalApiKey) modalApiKey.style.display = "none";
+    });
+  }
+  if (modalApiKey) {
+    modalApiKey.addEventListener("click", (e) => {
+      if (e.target === modalApiKey) modalApiKey.style.display = "none";
     });
   }
   if (btnSaveApiKey) {
@@ -1180,52 +1178,53 @@ function downloadPowerBiDataset() {
       ];
 
       const rows = [headers.join(",")];
+      const logisticsDistMap = {};
+      (analysisData.logistics?.customers || []).forEach(lc => {
+        if (lc && lc.CustomerID !== undefined) {
+          logisticsDistMap[lc.CustomerID] = Number(lc.WarehouseToHome || 0);
+        }
+      });
 
       customers.forEach(c => {
-        const prob = Number(c.ChurnProbability || 0);
+        const prob = Number(c.churn_probability ?? c.ChurnProbability ?? 0);
         const probPct = (prob * 100).toFixed(1);
         let riskSeg = "Düşük Risk (<%40)";
         if (prob >= 0.70) riskSeg = "Kritik Risk (>=70%)";
         else if (prob >= 0.40) riskSeg = "Orta Risk (%40-%69)";
 
-        const shapList = c.ShapFactors || [];
+        const shapList = c.shap_top3 || c.ShapFactors || [];
         const s1 = shapList[0]?.factor_title || "-";
         const s2 = shapList[1]?.factor_title || "-";
         const s3 = shapList[2]?.factor_title || "-";
 
         const tVal = Number(c.CityTier || 1);
-        const dist = Number(c.WarehouseToHome || 0);
+        const dist = Number(c.WarehouseToHome ?? logisticsDistMap[c.CustomerID] ?? 0);
         const totC = Number(c.TotalComplaints || 0);
-        const crmAct = c.CrmAction || "Dönemsel Kampanya Bildirimi & Çapraz Satış Önerisi";
+        const crmAct = c.crm_action || c.CrmAction || formatCrmAction({ ...c, WarehouseToHome: dist });
 
         let logAct = "Rutin Sevk ve Kargo Takibi";
         if (dist >= 20 && totC > 0) logAct = "Öncelikli SLA & Bölgesel Mikro-Depo İntikali";
         else if (dist >= 25) logAct = "Alternatif Dağıtım Ağı ve Rota Optimizasyonu";
         else if (tVal === 3) logAct = "Yerel Teslimat Noktası (PUDO) Tanımla";
 
-        function esc(val) {
-          const s = String(val ?? "").replace(/"/g, '""');
-          return `"${s}"`;
-        }
-
         rows.push([
           c.CustomerID,
           prob.toFixed(4),
           probPct,
-          esc(riskSeg),
+          escapeCsvCell(riskSeg),
           tVal,
-          esc(cityLabels[tVal] || `Tier ${tVal}`),
+          escapeCsvCell(cityLabels[tVal] || `Tier ${tVal}`),
           dist.toFixed(1),
           Number(c.Tenure || 0),
           Number(c.OrderCount || 0),
           Number(c.DaySinceLastOrder || 0),
           Number(c.CashbackAmount || 0).toFixed(2),
           totC,
-          esc(s1),
-          esc(s2),
-          esc(s3),
-          esc(crmAct),
-          esc(logAct)
+          escapeCsvCell(s1),
+          escapeCsvCell(s2),
+          escapeCsvCell(s3),
+          escapeCsvCell(crmAct),
+          escapeCsvCell(logAct)
         ].join(","));
       });
 
@@ -1421,10 +1420,10 @@ async function openCustomerLlmStrategy(customerId) {
             ${data.complaints.map((c, i) => `
               <div class="detail-item-box">
                 <div class="detail-item-meta">
-                  <span><strong>Bilet #${i + 1}</strong> &bull; ${c.ComplaintDate || 'Tarih Belirtilmemiş'} &bull; ${c.Category || 'Genel'}</span>
-                  <span class="badge-risk-high">${c.ResolutionStatus || 'İşlemde'}</span>
+                  <span><strong>Bilet #${i + 1}</strong> &bull; Süreç: <strong style="color:#0F2A4A;">${escapeHtml(c.ComplaintCategory || 'Genel')}</strong></span>
+                  <span style="color:#64748b;">Neden: ${escapeHtml(c.ComplaintIntent || '-')}</span>
                 </div>
-                <div class="detail-item-text">"${c.ComplaintText || ''}"</div>
+                <div class="detail-item-text">"${escapeHtml(c.ComplaintText || '')}"</div>
               </div>
             `).join('')}
           `;
@@ -1637,13 +1636,13 @@ function renderMasterKPIs(data) {
     },
     {
       title: "Toplam Şikayet ve Destek Talepleri",
-      val: `${(data.metrics.total_complaints || 26872).toLocaleString()} Adet`,
-      desc: `Kargo ve operasyon şikayetleri: ${(data.metrics.delivery_complaints || 3964).toLocaleString()} adet`
+      val: `${(data.metrics.total_complaints ?? 0).toLocaleString()} Adet`,
+      desc: `Kargo ve operasyon şikayetleri: ${(data.metrics.delivery_complaints ?? 0).toLocaleString()} adet`
     },
     {
       title: "Katalog Kalite Memnuniyeti",
-      val: `${(data.metrics.avg_platform_rating || 4.2).toFixed(1)} / 5.0`,
-      desc: `${(data.metrics.total_reviews || 22641).toLocaleString()} müşteri yorumunun ortalaması`
+      val: `${Number(data.metrics.avg_platform_rating ?? 0).toFixed(1)} / 5.0`,
+      desc: `${(data.metrics.total_reviews ?? 0).toLocaleString()} müşteri yorumunun ortalaması`
     }
   ];
 
@@ -1777,7 +1776,7 @@ function renderCrmTable() {
       : `<strong>${c.Tenure}</strong> Aylık Müşteri`;
 
     const lastOrderDesc = (c.OrderCount <= 1 && c.DaySinceLastOrder <= 1)
-      ? `<span style="color:#dc2626; font-weight:600;">İlk Sipariş (0 Gün Önce)</span>`
+      ? `<span style="color:#dc2626; font-weight:600;">İlk Sipariş (${c.DaySinceLastOrder === 0 ? "Bugün" : "1 Gün Önce"})</span>`
       : `${c.DaySinceLastOrder} Gün Önce`;
 
     const complaintBadge = c.TotalComplaints > 0
@@ -1810,7 +1809,7 @@ function renderCrmTable() {
       <td><div class="shap-tag-group">${shapTags}</div></td>
       <td>
         <div class="crm-strategy-cell">
-          <div class="crm-rule-action">${formatCrmAction(c)}</div>
+          <div class="crm-rule-action">${escapeHtml(c.crm_action || formatCrmAction(c))}</div>
           <button class="btn-table-llm" onclick="openCustomerLlmStrategy(${c.CustomerID})" title="Müşteri #${c.CustomerID} için yapay zeka ile kişiselleştirilmiş strateji ve mesaj taslağı üret">
             <span>✨</span> LLM Önerisi Al
           </button>
@@ -1843,7 +1842,7 @@ btnExportCrm.addEventListener("click", () => {
 
   let csvContent = "\uFEFFMüşteri Kodu,Kayıp Riski (%),Üyelik Süresi (Ay),Toplam Sipariş,Toplam Şikayet,Son Sipariş (Gün),Yapılan İndirim (TL),Bölge Kademesi,Önerilen CRM Stratejisi\n";
   rows.forEach(r => {
-    csvContent += `${r.CustomerID},${(r.churn_probability * 100).toFixed(1)},${r.Tenure},${r.OrderCount},${r.TotalComplaints},${r.DaySinceLastOrder},${r.CashbackAmount},"${r.CityTierLabel}","${r.crm_action}"\n`;
+    csvContent += `${r.CustomerID},${(r.churn_probability * 100).toFixed(1)},${r.Tenure},${r.OrderCount},${r.TotalComplaints},${r.DaySinceLastOrder},${r.CashbackAmount},${escapeCsvCell(r.CityTierLabel)},${escapeCsvCell(r.crm_action || formatCrmAction(r))}\n`;
   });
 
   downloadCsv(csvContent, "riskli_musteri_hedef_listesi.csv");
@@ -1858,21 +1857,45 @@ function renderLogisticsModule(logistics) {
   const kpiStrip = document.getElementById("logistics-kpi-grid");
   if (kpiStrip && logistics.kpis) {
     const k = logistics.kpis;
+    const totalComplaints = analysisData?.metrics?.total_complaints ?? 0;
+    const sharePct = k.delivery_complaint_share_pct !== undefined
+      ? Number(k.delivery_complaint_share_pct)
+      : (totalComplaints > 0 ? Number(((k.delivery_complaints / totalComplaints) * 100).toFixed(1)) : 0);
+
+    const liftPct = k.delivery_churn_lift_pct !== undefined
+      ? Number(k.delivery_churn_lift_pct)
+      : (k.churn_rate_without_delivery > 0
+          ? Number((((k.churn_rate_with_delivery - k.churn_rate_without_delivery) / k.churn_rate_without_delivery) * 100).toFixed(1))
+          : 0);
+    const liftLabel = `${liftPct >= 0 ? "+ " : ""}%${liftPct.toFixed(1)}`;
+
+    let critDistChurn = k.critical_distance_churn_pct;
+    if (critDistChurn === undefined) {
+      const buckets = logistics.warehouse_distance_buckets || [];
+      const farBuckets = buckets.filter(b => String(b.aralik || "").includes("21") || String(b.aralik || "").includes("30+"));
+      if (farBuckets.length > 0) {
+        critDistChurn = Number((farBuckets.reduce((acc, b) => acc + Number(b.ortalama_churn_pct || 0), 0) / farBuckets.length).toFixed(1));
+      }
+    }
+    const critDistDesc = critDistChurn !== undefined
+      ? `Bu grupta terk oranı %${Number(critDistChurn).toFixed(1)}'e çıkıyor (Ort. ${k.avg_distance} km)`
+      : `Ortalama depo mesafesi: ${k.avg_distance} km`;
+
     const cards = [
       {
         title: "Toplam Kargo ve Teslimat Talepleri",
         val: `${k.delivery_complaints.toLocaleString()} Adet`,
-        desc: "Kanal genelindeki şikayetlerin %14.8'i"
+        desc: `Kanal genelindeki şikayetlerin %${sharePct.toFixed(1)}'i`
       },
       {
         title: "Kargo Kaynaklı Kayıp Riski Artışı",
-        val: `+ %47.5`,
+        val: liftLabel,
         desc: `Kargo şikayetlilerde %${k.churn_rate_with_delivery} vs normal %${k.churn_rate_without_delivery}`
       },
       {
         title: "Kritik Sevk Mesafesi (>20 km)",
         val: `${k.critical_distance_customers.toLocaleString()} Müşteri`,
-        desc: `Bu grupta terk oranı %20.4'e çıkıyor (Ort. ${k.avg_distance} km)`
+        desc: critDistDesc
       },
       {
         title: "Taşra / Kırsal (Tier 3) Kayıp Oranı",
@@ -1945,7 +1968,7 @@ function renderLogisticsModule(logistics) {
       },
       options: {
         responsive: true,
-        scales: { y: { beginAtZero: true, max: 30 } }
+        scales: { y: { beginAtZero: true, suggestedMax: 30 } }
       }
     });
   }
@@ -2078,7 +2101,7 @@ btnExportLogistics.addEventListener("click", () => {
 
   let csvContent = "\uFEFFMüşteri Kodu,Bölge Kademesi,Depo Mesafesi (km),Kargo Şikayet Adedi,Kayıp Riski (%),Tespit Edilen Problem,Önerilen Dağıtım & Depo Stratejisi\n";
   rows.forEach(r => {
-    csvContent += `${r.CustomerID},"${r.CityTierLabel}",${r.WarehouseToHome},${r.DeliveryComplaints},${(r.churn_probability * 100).toFixed(1)},"${r.logistics_issue}","${r.recommended_action}"\n`;
+    csvContent += `${r.CustomerID},${escapeCsvCell(r.CityTierLabel)},${r.WarehouseToHome},${r.DeliveryComplaints},${(r.churn_probability * 100).toFixed(1)},${escapeCsvCell(r.logistics_issue)},${escapeCsvCell(r.recommended_action)}\n`;
   });
 
   downloadCsv(csvContent, "lojistik_risk_ve_sevk_raporu.csv");
@@ -2242,7 +2265,7 @@ btnExportCategory.addEventListener("click", () => {
 
   let csvContent = "\uFEFFÜrün Kodu,Kıyafet Kategorisi,Ortalama Puan,Toplam Yorum,Kök Neden Kusuru,Kusur Yorum Sayısı,Güçlü Yön,Güçlü Yön Yorum Sayısı,Önerilen Kalite Stratejisi\n";
   rows.forEach(p => {
-    csvContent += `${p.ProductID},"${p.DepartmentName}",${p.avg_rating},${p.review_count},"${p.top_defect}",${p.defect_count},"${p.top_strength}",${p.strength_count},"${p.category_action}"\n`;
+    csvContent += `${escapeCsvCell(p.ProductID)},${escapeCsvCell(p.DepartmentName)},${p.avg_rating},${p.review_count},${escapeCsvCell(p.top_defect)},${p.defect_count},${escapeCsvCell(p.top_strength)},${p.strength_count},${escapeCsvCell(p.category_action)}\n`;
   });
 
   downloadCsv(csvContent, "kategori_urun_kalite_raporu.csv");
